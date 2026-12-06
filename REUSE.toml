@@ -1,0 +1,174 @@
+version = 1
+
+# Shadow Warrior for Tanmatsu has two licences, like JFShadowWarrior: the
+# Build engine is under Ken Silverman's BUILD licence
+# (LICENSES/LicenseRef-BUILD.txt), and the game is under the GPL version 2 or
+# later. The port and libADLMIDI are under the GPL version 3 or later. The
+# root LICENSE file explains this and has both texts. Source files carry
+# their own SPDX headers; this file covers the rest.
+#
+# When more than one entry matches a file, the last one counts. So the
+# entries go from the whole to the part.
+
+# The app, its build glue and its metadata.
+[[annotations]]
+path = [
+    "main/**",
+    "metadata/**",
+    "components/shadowwarrior/**",
+    "README.md",
+    "REUSE.toml",
+    ".gitmodules",
+    ".github/**",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The licence text: an explanation, BUILDLIC.TXT and the GPL.
+[[annotations]]
+path = ["LICENSE", "metadata/LICENSE"]
+precedence = "override"
+SPDX-FileCopyrightText = ["1993-1997 Ken Silverman", "2007 Free Software Foundation, Inc.", "2026 Anne Jan Brouwer"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND LicenseRef-BUILD"
+
+# The icons are original art, drawn by tools/mkicon.py.
+[[annotations]]
+path = "metadata/icon*.png"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
+SPDX-License-Identifier = "CC0-1.0"
+
+# stb_vorbis, the Ogg Vorbis decoder: https://github.com/nothings/stb
+# The end of the file gives the choice: the MIT licence or the public domain
+# (the Unlicense).
+[[annotations]]
+path = "components/shadowwarrior/port/stb_vorbis.c"
+precedence = "override"
+SPDX-FileCopyrightText = "2017 Sean Barrett"
+SPDX-License-Identifier = "MIT OR Unlicense"
+
+# JFShadowWarrior, a git submodule: https://github.com/jonof/jfsw
+# The game. Its source files say GPL version 2 or later, and GPL.TXT has the
+# text. The Build engine, the support library and the sound library are
+# submodules of it, and have their own entries below.
+[[annotations]]
+path = "components/shadowwarrior/jfsw/**"
+precedence = "closest"
+SPDX-FileCopyrightText = ["1997, 2005 3D Realms Entertainment", "Jonathon Fowler and contributors"]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# jfmact, the game's support library: https://github.com/jonof/jfmact
+# It has no licence file. Its source files say GPL version 2 or later, but
+# for control.c, which has no licence text.
+[[annotations]]
+path = "components/shadowwarrior/jfsw/jfmact/**"
+precedence = "closest"
+SPDX-FileCopyrightText = ["1996, 2003 3D Realms Entertainment", "Jonathon Fowler"]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# jfaudiolib, the sound library (the Apogee Sound System):
+# https://github.com/jonof/jfaudiolib
+# It has no licence file. Its source files say GPL version 2 or later.
+[[annotations]]
+path = "components/shadowwarrior/jfsw/jfaudiolib/**"
+precedence = "closest"
+SPDX-FileCopyrightText = ["1994-1995 Apogee Software, Ltd.", "Jonathon Fowler and contributors"]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# jfbuild, the Build engine: https://github.com/jonof/jfbuild
+# Its LICENSE file puts Jonathon Fowler's additions under the BUILD licence
+# too (buildlic.txt).
+[[annotations]]
+path = "components/shadowwarrior/jfsw/jfbuild/**"
+precedence = "closest"
+SPDX-FileCopyrightText = ["1993-1997 Ken Silverman", "Jonathon Fowler and contributors"]
+SPDX-License-Identifier = "LicenseRef-BUILD"
+
+# Parts of JFShadowWarrior with another licence. The app builds none of
+# them: they are for OpenGL, for game controllers and for Windows.
+
+# libsquish, texture compression.
+[[annotations]]
+path = "components/shadowwarrior/jfsw/jfbuild/libsquish/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2006 Simon Brown"
+SPDX-License-Identifier = "MIT"
+
+# The OpenGL extension headers. Their text is the MIT licence with
+# "Materials" where that has "Software".
+[[annotations]]
+path = [
+    "components/shadowwarrior/jfsw/jfbuild/src/glext.h",
+    "components/shadowwarrior/jfsw/jfbuild/src/wglext.h",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2013-2017 The Khronos Group Inc."
+SPDX-License-Identifier = "MIT"
+
+# rg_etc1, texture compression.
+[[annotations]]
+path = "components/shadowwarrior/jfsw/jfbuild/src/rg_etc1.*"
+precedence = "closest"
+SPDX-FileCopyrightText = "2012 Rich Geldreich"
+SPDX-License-Identifier = "Zlib"
+
+# The game controller list of SDL:
+# https://github.com/gabomdq/SDL_GameControllerDB
+[[annotations]]
+path = [
+    "components/shadowwarrior/jfsw/rsrc/gamecontrollerdb.txt",
+    "components/shadowwarrior/jfsw/jfbuild/kenbuild/rsrc/gamecontrollerdb.txt",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "SDL_GameControllerDB contributors"
+SPDX-License-Identifier = "Zlib"
+
+# Ogg Vorbis libraries and headers for Windows (third-party/COPYING).
+[[annotations]]
+path = "components/shadowwarrior/jfsw/jfaudiolib/third-party/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2002-2020 Xiph.org Foundation"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+# libADLMIDI, a git submodule: https://github.com/Wohlstand/libADLMIDI
+# Mostly GPL-3.0-or-later; the emulators, sequencer, file formats and
+# containers have the other licences its README lists.
+[[annotations]]
+path = "components/adlmidi/libADLMIDI/**"
+precedence = "closest"
+SPDX-FileCopyrightText = ["2010-2014 Joel Yliluoma", "2015-2026 Vitaly Novichkov and contributors"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.1-or-later AND MIT AND BSL-1.0"
+
+# The libADLMIDI ESP-IDF component glue, made to be shared with other badge
+# apps.
+[[annotations]]
+path = ["components/adlmidi/CMakeLists.txt", "components/adlmidi/linker.lf"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
+SPDX-License-Identifier = "MIT"
+
+# USB HID host for mice and keyboards, from tanmatsu-lara. The sources carry
+# their own SPDX headers.
+[[annotations]]
+path = "components/badge_hid/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2025 Badge.Team"
+SPDX-License-Identifier = "MIT"
+
+# The build scaffolding comes from Nicolai Electronics' tanmatsu-template,
+# which is CC0-1.0.
+[[annotations]]
+path = [
+    "Makefile",
+    "CMakeLists.txt",
+    "esp_idf_project_configuration.json",
+    "dependencies.lock",
+    ".gitignore",
+    "partition_tables/**",
+    "sdkconfigs/**",
+    "main/idf_component.yml",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2024 Nicolai Electronics", "2026 Anne Jan Brouwer"]
+SPDX-License-Identifier = "CC0-1.0"

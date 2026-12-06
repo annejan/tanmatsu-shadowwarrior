@@ -1,0 +1,49 @@
+# The Build engine and the game keep their level, sprite and player state in
+# static arrays: about 5 MB. Internal SRAM cannot hold that next to ESP-IDF,
+# so the .bss of the engine, the game and the sound library goes to PSRAM.
+# Needs CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y.
+#
+# This file is for data without start values. The game also has 175 KB of
+# tables with start values (.data), which a linker fragment cannot send to
+# PSRAM: tools/data_image_cc.py does that, see CMakeLists.txt.
+#
+# ESP-IDF's own extram_bss scheme lives in esp_wifi's linker.lf, which is only
+# part of the build when Wi-Fi is, so this component brings its own.
+#
+# The port's own files keep their static data in internal RAM: the audio
+# block and the display state are used all the time, and from other tasks.
+# A name here is the name of a source file without its ending, and stands
+# for that one file only: "audio" is port/audio.c, not port/sw_audio.c.
+#
+# The sound library's mixer (multivoc) is not in the list. Its volume tables
+# are 37 KB, and the audio task reads them for every sample. But a voice
+# reads only two rows of 512 bytes at a time, which stay in the data cache,
+# and the samples and the mix buffer are in PSRAM anyway. Internal RAM is
+# better used for the game's picture (96 KB at 400x240) and the OPL3 chip.
+# Should sound stutter at 32 voices, add "multivoc (default)" below.
+#
+# stb_vorbis has no static data to speak of: it does not matter where it is.
+
+[scheme:sw_extram_bss]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+[mapping:shadowwarrior]
+archive: libshadowwarrior.a
+entries:
+    if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        * (sw_extram_bss)
+        audio (default)
+        crashlog (default)
+        display (default)
+        music_tanmatsu (default)
+        sdlog (default)
+        usb_mouse (default)
+        sw_audio (default)
+        sw_cd (default)
+        sw_engine (default)
+        sw_input (default)
+        sw_layer (default)
+        sw_music (default)
+        sw_tanmatsu (default)
