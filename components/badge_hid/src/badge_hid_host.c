@@ -789,23 +789,30 @@ static void usb_lib_task(void* arg) {
     ESP_ERROR_CHECK(usb_host_install(&host_config));
     xTaskNotifyGive(arg);
 
+    // The host stays up until the HID driver is uninstalled (badge_hid_deinit()), which
+    // deregisters the last client: NO_CLIENTS. ALL_FREE alone only means the last device was
+    // unplugged; leaving then uninstalled the host with the HID client still registered, which
+    // aborted the firmware on every unplug. Found by the Descent port for the Tanmatsu.
+    bool freeing = false;
     while (true) {
-        uint32_t event_flags;
+        uint32_t event_flags = 0;
         usb_host_lib_handle_events(portMAX_DELAY, &event_flags);
-        // In this example, there is only one client registered
-        // So, once we deregister the client, this call must succeed with ESP_OK
         if (event_flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) {
             // Freeing the devices is not necessarily done by the time this returns: a device that
             // is still being closed leaves ESP_ERR_NOT_FINISHED behind and ALL_FREE follows once
-            // it is gone. Only a real error is worth aborting the firmware over.
+            // it is gone.
             esp_err_t res = usb_host_device_free_all();
             if (res == ESP_ERR_NOT_FINISHED) {
+                freeing = true;
                 continue;  // Wait for USB_HOST_LIB_EVENT_FLAGS_ALL_FREE
             }
-            ESP_ERROR_CHECK(res);
+            if (res != ESP_OK) {
+                ESP_LOGE(TAG, "usb_host_device_free_all failed: %s", esp_err_to_name(res));
+                continue;
+            }
             break;
         }
-        if (event_flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) {
+        if (freeing && (event_flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE)) {
             break;
         }
     }
@@ -813,7 +820,10 @@ static void usb_lib_task(void* arg) {
     ESP_LOGI(TAG, "USB shutdown");
     // Clean up USB Host
     vTaskDelay(10);  // Short delay to allow clients clean-up
-    ESP_ERROR_CHECK(usb_host_uninstall());
+    esp_err_t res = usb_host_uninstall();
+    if (res != ESP_OK) {
+        ESP_LOGE(TAG, "usb_host_uninstall failed: %s", esp_err_to_name(res));
+    }
     vTaskDelete(NULL);
 }
 

@@ -12,9 +12,6 @@ renderer of his Build engine port
 > the first level at 320×200, and 14 at 800×480. The add-ons Wanton
 > Destruction and Twin Dragon run too, and saved games load. Only the first
 > levels are tested. Not tested yet: the shareware version.
->
-> Known problem: the badge can crash when you pull out a USB gamepad while a
-> USB mouse stays connected. The crash is in the USB host driver.
 
 The app is also set up for the Konsool, which is the same hardware.
 
