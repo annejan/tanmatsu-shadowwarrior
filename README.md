@@ -9,9 +9,12 @@ renderer of his Build engine port
 
 > **Status: new, and little tested.** The registered game plays on the
 > Tanmatsu, with sound, music and a USB mouse: 35 to 43 frames per second in
-> the first level at 320×200, and 14 at 800×480. The add-on Wanton
-> Destruction runs too. Only the start of the first level is tested. Not
-> tested yet: the add-on Twin Dragon, the shareware version and saved games.
+> the first level at 320×200, and 14 at 800×480. The add-ons Wanton
+> Destruction and Twin Dragon run too, and saved games load. Only the first
+> levels are tested. Not tested yet: the shareware version.
+>
+> Known problem: the badge can crash when you pull out a USB gamepad while a
+> USB mouse stays connected. The crash is in the USB host driver.
 
 The app is also set up for the Konsool, which is the same hardware.
 
