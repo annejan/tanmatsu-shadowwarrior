@@ -10,9 +10,13 @@
 extern "C" {
 #endif
 
-// Start the USB host for a mouse, keyboard or gamepad in the USB-A port.
-// Returns at once: the host starts a few seconds later, on a task of its own.
-void usb_mouse_start(void);
+// Start the USB host for a mouse, keyboard or gamepad in the USB-A port, on a
+// task of its own, after `delay_ms`. Returns at once. A second call does
+// nothing.
+void usb_host_start(int delay_ms);
+
+// True when it runs.
+bool usb_host_started(void);
 
 // What the mouse did since the last call. `buttons` has bit 0 for the left
 // button, bit 1 for the right and bit 2 for the middle. False when there is

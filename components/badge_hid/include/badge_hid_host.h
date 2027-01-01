@@ -89,10 +89,34 @@ typedef struct {
     int            mouse_y;
     int            mouse_scroll;
     int            mouse_tilt;
+
+    /// Buttons pressed, and buttons released, since badge_hid_take_state() last cleared them:
+    /// a tap, or a release and a new press, between two reads of the state shows up here
+    uint8_t  mouse_pressed;
+    uint8_t  mouse_released;
+    uint32_t gamepad_pressed;  ///< usage_buttons bits
+    uint32_t gamepad_released;
 } badge_hid_state_t;
 
 /// @brief Copy out the latest state
 void badge_hid_get_state(badge_hid_state_t* out);
+
+/// @brief Copy out the latest state, and clear the mouse's and/or the gamepad's pressed and
+/// released bits in the same step
+void badge_hid_take_state(badge_hid_state_t* out, bool mouse, bool gamepad);
+
+/// @brief The state for a menu, which looks seldom because it draws pages and reads folders: as
+/// badge_hid_take_state(out, true, true), but out->gamepad is the next change of what is down that
+/// no look had yet, so a press that began and ended between two looks is still seen. Without one it
+/// is the latest report.
+///
+/// A look more than 200 ms after the one before gives the gamepad and the mouse as they were, and
+/// the looks after it give what they did since: tpk_menu takes nothing for a press at such a look.
+/// After more than 3 seconds that is forgotten.
+///
+/// What the app reads itself with the two functions above does not come here too: a mouse and a
+/// gamepad, or what badge_hid_take_state() is asked to clear.
+void badge_hid_look(badge_hid_state_t* out);
 
 esp_err_t badge_hid_init(QueueHandle_t event_queue);
 esp_err_t badge_hid_deinit(void);

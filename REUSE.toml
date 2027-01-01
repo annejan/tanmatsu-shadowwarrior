@@ -14,9 +14,11 @@ version = 1
 [[annotations]]
 path = [
     "main/**",
+    "tools/**",
     "metadata/**",
     "components/shadowwarrior/**",
     "README.md",
+    "CHANGELOG.md",
     "REUSE.toml",
     ".gitmodules",
     ".github/**",
@@ -148,8 +150,8 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
 SPDX-License-Identifier = "MIT"
 
-# USB HID host for mice and keyboards, from tanmatsu-lara. The sources carry
-# their own SPDX headers.
+# USB HID host for mice, keyboards and gamepads, from tanmatsu-port-kit. The
+# sources carry their own SPDX headers.
 [[annotations]]
 path = "components/badge_hid/**"
 precedence = "closest"

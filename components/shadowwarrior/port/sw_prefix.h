@@ -35,3 +35,18 @@ int sw_tanmatsu_known_grp(int size, unsigned int* crc);
 // Remembers a text for the panel. exit() shows it before it goes back to
 // the launcher. The patched cache1d.c gives the text of reportandexit().
 void sw_tanmatsu_error_text(const char* text);
+
+// port/sw_pad.c: the USB gamepad.
+// A "key" that goes down with every button of the gamepad: for the screens that
+// wait for any key. No keyboard has it.
+#define SW_KEY_PAD 0x7e
+// True when B or Start went down. The button then does nothing else.
+int sw_pad_cancel(void);
+// True when the gamepad moves in a menu now. `engine` is what the engine thinks,
+// for the keys and the mouse.
+int sw_pad_menu_step(int direction, int engine);
+// The game's units of a stick, out of the engine's.
+int sw_pad_axis(int value, int axis, int function, int shift);
+// The left trigger: the number key of the weapon in hand, which changes how
+// that weapon fires.
+void sw_pad_weapon_mode(int* bits);

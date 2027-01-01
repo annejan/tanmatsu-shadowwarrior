@@ -13,7 +13,9 @@ extern "C" {
 // Where the SD card is mounted, and the game's folder on it. The game reads
 // its data (SW.GRP and the rest) there, and writes its settings and saved
 // games there. The player sees the folder as /shadowwarrior on the card.
+#ifndef SW_SD_MOUNT  // the PC test has another one (tools/host)
 #define SW_SD_MOUNT "/sd"
+#endif
 #define SW_FOLDER   "/shadowwarrior"
 #define SW_DATA_DIR SW_SD_MOUNT SW_FOLDER
 

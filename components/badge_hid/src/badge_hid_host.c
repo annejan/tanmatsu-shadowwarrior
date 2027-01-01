@@ -8,13 +8,43 @@
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
 
+/*
+ * tanmatsu-descent: konsool-HID's badge_hid (as in tanmatsu-duke3d), changed so that
+ * - with BADGE_HID_NO_NAVIGATION, mice and gamepads send no navigation events into the
+ *   BSP queue: a game reads them from badge_hid_get_state(), and a mouse that moves while
+ *   a button is held would otherwise fill the queue and drop the badge's own key releases;
+ * - the space bar of a USB keyboard also sends the navigation event that the badge's
+ *   own space bars send;
+ * - a USB call that fails logs and gives up on that device or on the host, instead of
+ *   aborting the firmware;
+ * - unplugging a mouse or a keyboard releases what it held;
+ * - one mouse and one gamepad: the first interface of each that connects is decoded, the
+ *   layouts are replaced only while none is in use, and only that interface's unplug
+ *   forgets it;
+ * - the HID event queue is not deleted at shutdown, since a callback may still post to it;
+ * - the USB host stays installed when the last device is unplugged (it was uninstalled
+ *   with the HID client still registered, which aborted);
+ * - button presses and releases are latched (badge_hid_take_state()), so a tap, or a
+ *   release and a new press, between two reads of the state is not lost;
+ * - badge_hid_look() hands the changes of the gamepad to a menu one by one.
+ *
+ * tanmatsu-port-kit: this file as in tanmatsu-descent (components/badge_hid, 198c234).
+ * BADGE_HID_NO_NAVIGATION comes from CONFIG_TPK_BADGE_HID_NO_NAVIGATION (Kconfig), and the
+ * core of the three tasks from CONFIG_TPK_BADGE_HID_CORE (BADGE_HID_CORE, as in tanmatsu-amiga).
+ */
+
 #include "badge_hid_host.h"
+
+#ifndef BADGE_HID_CORE
+#define BADGE_HID_CORE 1
+#endif
 #include <stdio.h>
 #include <string.h>
 #include "badge_hid_drivers.h"
 #include "bsp/input.h"
 #include "esp_log.h"
 #include "esp_log_level.h"
+#include "esp_timer.h"
 #include "usb/hid.h"
 #include "usb/hid_host.h"
 #include "usb/hid_usage_keyboard.h"
@@ -22,6 +52,23 @@
 #include "usb/usb_host.h"
 
 static char const    TAG[]           = "BADGE_HID_HOST";
+
+// Log a failed USB call and leave the callback; or only log it.
+#define HID_CHECK(x)                                                         \
+    do {                                                                     \
+        const esp_err_t err_ = (x);                                          \
+        if (err_ != ESP_OK) {                                                \
+            ESP_LOGE(TAG, "%s failed: %s", #x, esp_err_to_name(err_));       \
+            return;                                                          \
+        }                                                                    \
+    } while (0)
+#define HID_WARN(x)                                                          \
+    do {                                                                     \
+        const esp_err_t err_ = (x);                                          \
+        if (err_ != ESP_OK) {                                                \
+            ESP_LOGW(TAG, "%s failed: %s", #x, esp_err_to_name(err_));       \
+        }                                                                    \
+    } while (0)
 static QueueHandle_t hid_event_queue = NULL;
 static QueueHandle_t bsp_event_queue = NULL;
 
@@ -34,13 +81,159 @@ static const mouse_driver_t* active_mouse_driver = NULL;
 static volatile badge_hid_state_t hid_state      = {0};
 static portMUX_TYPE               hid_state_lock = portMUX_INITIALIZER_UNLOCKED;
 
+// What badge_hid_look() has not handed out yet, under the same lock. A report that changes what is
+// down waits here; a read of the state by the app itself forgets it, because the app has seen it.
+// That is all that a game pays: a compare at a report, and three writes at a read.
+#define LOOK_WAITING 16
+static struct {
+    gamepad_report_t before;  // the gamepad before the first change that waits
+    gamepad_report_t wait[LOOK_WAITING];
+    unsigned         first, count;
+    uint8_t          clicks;       // mouse buttons that went down
+    bool             mouse_taken;  // the app read the mouse since the last look
+    int              x, y, scroll;  // the mouse, as the last look gave it
+    bool             looked;
+    int64_t          looked_us;
+} look;
+
+// What is down on a gamepad, for a menu: the buttons, and the left stick as four more
+static uint64_t look_down(const gamepad_report_t* pad) {
+    const unsigned stick = (pad->lx < 64) | (pad->lx > 192) << 1 | (pad->ly < 64) << 2 | (pad->ly > 192) << 3;
+    return (uint64_t)stick << 32 | pad->buttons.val;
+}
+
+// A new report, before it replaces the last one. The first report of a pad is no change: what is
+// down in it was down before.
+static void look_report(const gamepad_report_t* last, const gamepad_report_t* now) {
+    if (!last->valid || look_down(last) == look_down(now)) {
+        return;
+    }
+    if (look.count == 0) {
+        look.before = *last;
+    }
+    // Full: the last place gets the newest report, so in the end the pad is as it is
+    const unsigned at = look.count < LOOK_WAITING ? look.count++ : LOOK_WAITING - 1;
+    look.wait[(look.first + at) % LOOK_WAITING] = *now;
+}
+
+static void look_forget(bool mouse, bool gamepad) {
+    if (mouse) {
+        look.clicks      = 0;
+        look.mouse_taken = true;
+    }
+    if (gamepad) {
+        look.count = 0;
+    }
+}
+
 void badge_hid_get_state(badge_hid_state_t* out) {
     if (out == NULL) {
         return;
     }
     taskENTER_CRITICAL(&hid_state_lock);
     memcpy(out, (const void*)&hid_state, sizeof(*out));
+    look_forget(true, true);
     taskEXIT_CRITICAL(&hid_state_lock);
+}
+
+void badge_hid_take_state(badge_hid_state_t* out, bool mouse, bool gamepad) {
+    if (out == NULL) {
+        return;
+    }
+    taskENTER_CRITICAL(&hid_state_lock);
+    memcpy(out, (const void*)&hid_state, sizeof(*out));
+    if (mouse) {
+        hid_state.mouse_pressed  = 0;
+        hid_state.mouse_released = 0;
+    }
+    if (gamepad) {
+        hid_state.gamepad_pressed  = 0;
+        hid_state.gamepad_released = 0;
+    }
+    look_forget(mouse, gamepad);
+    taskEXIT_CRITICAL(&hid_state_lock);
+}
+
+// A menu takes nothing for a press at a look more than 250 ms after the one before: when it opens,
+// what is down belongs to the game. But it is as late after a folder that it read or a page that
+// it drew, and then a press in between is the player's. So a late look gets the state as it was,
+// and the looks after it get what came since. Less than the menu's 250 ms: a look that is late here
+// and not there costs nothing.
+#define LOOK_LATE_US   (200 * 1000)
+// After so long it is no page that was drawn: an app may have run that does not read the gamepad,
+// and what was pressed there is not for the menu.
+#define LOOK_FORGET_US (3 * 1000 * 1000)
+
+void badge_hid_look(badge_hid_state_t* out) {
+    if (out == NULL) {
+        return;
+    }
+    const int64_t now = esp_timer_get_time();
+    taskENTER_CRITICAL(&hid_state_lock);
+    const bool forget = !look.looked || now - look.looked_us > LOOK_FORGET_US;
+    const bool late   = forget || now - look.looked_us > LOOK_LATE_US;
+    look.looked       = true;
+    look.looked_us    = now;
+    if (forget) {
+        look_forget(true, true);
+    }
+    memcpy(out, (const void*)&hid_state, sizeof(*out));
+    hid_state.mouse_pressed    = 0;
+    hid_state.mouse_released   = 0;
+    hid_state.gamepad_pressed  = 0;
+    hid_state.gamepad_released = 0;
+    if (look.count > 0) {
+        if (!late) {
+            look.before = look.wait[look.first];
+            look.first  = (look.first + 1) % LOOK_WAITING;
+            look.count--;
+        }
+        out->gamepad = look.before;
+    }
+    if (late) {
+        out->mouse_pressed = 0;
+    } else {
+        out->mouse_pressed |= look.clicks;
+        look.clicks         = 0;
+    }
+    if (late && !look.mouse_taken) {
+        // How far the mouse went waits with its clicks, or they would land where the pointer was
+        out->mouse_x      = look.x;
+        out->mouse_y      = look.y;
+        out->mouse_scroll = look.scroll;
+    } else {
+        look.x      = out->mouse_x;
+        look.y      = out->mouse_y;
+        look.scroll = out->mouse_scroll;
+    }
+    look.mouse_taken = false;
+    taskEXIT_CRITICAL(&hid_state_lock);
+}
+
+/// The interfaces whose reports are decoded as the mouse and as the gamepad, or NULL. The
+/// first of each that connects is the one; others are ignored until it is unplugged.
+static hid_host_device_handle_t mouse_handle   = NULL;
+static hid_host_device_handle_t gamepad_handle = NULL;
+
+/// The keyboard that sent the last report: its held keys are the ones in prev_keys
+static hid_host_device_handle_t keyboard_handle = NULL;
+
+/// The interface being set up in hid_host_device_event(), and whether it was unplugged while
+/// that ran (the DISCONNECTED callback runs on a task of higher priority). A handle that is
+/// gone, and freed, must not become mouse_handle or gamepad_handle.
+static hid_host_device_handle_t connecting      = NULL;
+static bool                     connecting_gone = false;
+
+/// Make `handle` the one in `slot`, unless it was unplugged while it was being set up
+static bool claim_handle(hid_host_device_handle_t* slot, hid_host_device_handle_t handle) {
+    taskENTER_CRITICAL(&hid_state_lock);
+    const bool ok = connecting == handle && !connecting_gone;
+    if (ok) {
+        *slot = handle;
+    }
+    connecting = NULL;
+    taskEXIT_CRITICAL(&hid_state_lock);
+    return ok;
 }
 
 static void print_report_descriptor(const uint8_t* const desc, const int desc_len) {
@@ -101,8 +294,10 @@ void hid_host_device_callback(hid_host_device_handle_t hid_device_handle, const 
 
     ESP_LOGI(TAG, "Event");
 
-    if (hid_event_queue) {
-        xQueueSend(hid_event_queue, &evt_queue, 0);
+    // Read the handle once: shutdown may set it to NULL between a test and a use.
+    QueueHandle_t queue = hid_event_queue;
+    if (queue) {
+        xQueueSend(queue, &evt_queue, 0);
     } else {
         ESP_LOGW(TAG, "Event queue not found!");
     }
@@ -126,17 +321,24 @@ static void hid_host_mouse_report_callback(const uint8_t* const data, const int 
     }
 
     mouse_report_t mouse_report = handle_mouse_event(data, length);
+    if (!mouse_report.valid) {
+        return;  // not a mouse report: keep the buttons as they are
+    }
 
     taskENTER_CRITICAL(&hid_state_lock);
     hid_state.sequence++;
-    hid_state.mouse_seen    = true;
-    hid_state.mouse         = mouse_report;
+    hid_state.mouse_seen     = true;
+    look.clicks              |= mouse_report.buttons.val & ~hid_state.mouse.buttons.val;
+    hid_state.mouse_pressed  |= mouse_report.buttons.val & ~hid_state.mouse.buttons.val;
+    hid_state.mouse_released |= hid_state.mouse.buttons.val & ~mouse_report.buttons.val;
+    hid_state.mouse           = mouse_report;
     hid_state.mouse_x      += mouse_report.x_displacement;
     hid_state.mouse_y      += mouse_report.y_displacement;
     hid_state.mouse_tilt   += mouse_report.tilt;
     hid_state.mouse_scroll += mouse_report.scroll;
     taskEXIT_CRITICAL(&hid_state_lock);
 
+#ifndef BADGE_HID_NO_NAVIGATION
     if (mouse_report.x_displacement > 100) {
         send_navigation_event(BSP_INPUT_NAVIGATION_KEY_RIGHT, 1, 0);
     } else if (mouse_report.x_displacement < -100) {
@@ -161,6 +363,7 @@ static void hid_host_mouse_report_callback(const uint8_t* const data, const int 
     if (mouse_report.buttons.button2) {
         send_navigation_event(BSP_INPUT_NAVIGATION_KEY_GAMEPAD_B, 1, 0);
     }
+#endif
 
     ESP_LOGD(TAG, "Mouse X: %06d\tY: %06d\t|%c|%c|%c| Scroll: %03d Tilt: %03d", hid_state.mouse_x, hid_state.mouse_y,
              (mouse_report.buttons.button1 ? 'o' : ' '), (mouse_report.buttons.button3 ? 'o' : ' '),
@@ -230,11 +433,16 @@ static void emit_button_changes(uint32_t now) {
     uint32_t changed = now ^ previous_buttons;
     previous_buttons = now;
 
+#ifndef BADGE_HID_NO_NAVIGATION
     for (size_t i = 0; i < sizeof(nav_buttons) / sizeof(nav_buttons[0]); i++) {
         if (changed & nav_buttons[i].mask) {
             send_navigation_event(nav_buttons[i].key, (now & nav_buttons[i].mask) != 0, 0);
         }
     }
+#else
+    (void)changed;
+    (void)nav_buttons;
+#endif
 }
 
 /// @brief Let go of everything that was still held
@@ -263,9 +471,12 @@ static void hid_host_generic_report_callback(const uint8_t* const data, const in
     }
 
     taskENTER_CRITICAL(&hid_state_lock);
+    look_report((const gamepad_report_t*)&hid_state.gamepad, &rpt);
     hid_state.sequence++;
-    hid_state.gamepad_seen = true;
-    hid_state.gamepad      = rpt;
+    hid_state.gamepad_pressed  |= rpt.usage_buttons & ~hid_state.gamepad.usage_buttons;
+    hid_state.gamepad_released |= hid_state.gamepad.usage_buttons & ~rpt.usage_buttons;
+    hid_state.gamepad_seen      = true;
+    hid_state.gamepad           = rpt;
     taskEXIT_CRITICAL(&hid_state_lock);
 
     emit_button_changes(rpt.buttons.val);
@@ -501,7 +712,13 @@ static const uint32_t modifier_scancodes[8] = {
  *
  */
 static void key_event_callback(key_event_t* key_event) {
-    send_scancode(usage_to_scancode(key_event->key_code), key_event->state == KEY_STATE_PRESSED);
+    const bool pressed = key_event->state == KEY_STATE_PRESSED;
+    send_scancode(usage_to_scancode(key_event->key_code), pressed);
+    if (key_event->key_code == 0x2C) {
+        // The badge's own space bars send a navigation event as well as the scancode, and
+        // apps that tell the three space bars apart listen for that.
+        send_navigation_event(BSP_INPUT_NAVIGATION_KEY_SPACE_M, pressed, 0);
+    }
 }
 
 /**
@@ -520,6 +737,27 @@ static inline bool key_found(const uint8_t* const src, uint8_t key, unsigned int
     return false;
 }
 
+/// The keys and modifiers the keyboard holds down, from its last report
+static uint8_t prev_keys[HID_KEYBOARD_KEY_MAX] = {0};
+static uint8_t prev_modifiers                  = 0;
+
+/// The keyboard is gone: release what it held, or the game keeps it pressed for good.
+static void keyboard_release_all(void) {
+    for (int bit = 0; bit < 8; bit++) {
+        if (prev_modifiers & (1u << bit)) {
+            send_scancode(modifier_scancodes[bit], false);
+        }
+    }
+    prev_modifiers = 0;
+    for (int i = 0; i < HID_KEYBOARD_KEY_MAX; i++) {
+        if (prev_keys[i] > HID_KEY_ERROR_UNDEFINED) {
+            key_event_t key_event = {.key_code = prev_keys[i], .modifier = 0, .state = KEY_STATE_RELEASED};
+            key_event_callback(&key_event);
+        }
+        prev_keys[i] = 0;
+    }
+}
+
 static void hid_host_keyboard_report_callback(const uint8_t* data, size_t length) {
     hid_keyboard_input_report_boot_t* kb_report = (hid_keyboard_input_report_boot_t*)data;
 
@@ -528,9 +766,7 @@ static void hid_host_keyboard_report_callback(const uint8_t* data, size_t length
         return;
     }
 
-    static uint8_t prev_keys[HID_KEYBOARD_KEY_MAX] = {0};
-    static uint8_t prev_modifiers                  = 0;
-    key_event_t    key_event;
+    key_event_t key_event;
 
     // Too many keys at once: the report says so in every slot and holds no real state. Treating
     // it as one would release every held key.
@@ -581,45 +817,59 @@ static void hid_host_interface_callback(hid_host_device_handle_t         hid_dev
     uint8_t               data[64]    = {0};
     size_t                data_length = 0;
     hid_host_dev_params_t dev_params;
-    ESP_ERROR_CHECK(hid_host_device_get_params(hid_device_handle, &dev_params));
+    HID_CHECK(hid_host_device_get_params(hid_device_handle, &dev_params));
 
     switch (event) {
         case HID_HOST_INTERFACE_EVENT_INPUT_REPORT:
             ESP_LOGD(TAG, "HID Device, protocol '%s' INPUT_REPORT", hid_proto_name_str[dev_params.proto]);
-            ESP_ERROR_CHECK(hid_host_device_get_raw_input_report_data(hid_device_handle, data, 64, &data_length));
+            HID_CHECK(hid_host_device_get_raw_input_report_data(hid_device_handle, data, sizeof(data), &data_length));
 
             // print_report_descriptor(hid_device_handle);
 
-            if (HID_SUBCLASS_BOOT_INTERFACE == dev_params.sub_class) {
-                if (HID_PROTOCOL_KEYBOARD == dev_params.proto) {
-                    hid_host_keyboard_report_callback(data, data_length);
-                } else if (HID_PROTOCOL_MOUSE == dev_params.proto) {
-                    hid_host_mouse_report_callback(data, data_length);
-                }
-            } else {
+            if (hid_device_handle == mouse_handle) {
+                hid_host_mouse_report_callback(data, data_length);
+            } else if (HID_SUBCLASS_BOOT_INTERFACE == dev_params.sub_class &&
+                       HID_PROTOCOL_KEYBOARD == dev_params.proto) {
+                keyboard_handle = hid_device_handle;
+                hid_host_keyboard_report_callback(data, data_length);
+            } else if (hid_device_handle == gamepad_handle) {
                 hid_host_generic_report_callback(data, data_length);
             }
 
             break;
         case HID_HOST_INTERFACE_EVENT_DISCONNECTED:
             ESP_LOGI(TAG, "HID Device, protocol '%s' DISCONNECTED", hid_proto_name_str[dev_params.proto]);
-            ESP_ERROR_CHECK(hid_host_device_close(hid_device_handle));
-            release_held_buttons();
+            HID_WARN(hid_host_device_close(hid_device_handle));
+            if (hid_device_handle == keyboard_handle) {
+                // Only the keyboard whose keys prev_keys holds: another one may still hold keys
+                keyboard_handle = NULL;
+                keyboard_release_all();
+            }
+            if (hid_device_handle == gamepad_handle) {
+                release_held_buttons();
+            }
             taskENTER_CRITICAL(&hid_state_lock);
+            if (hid_device_handle == connecting) {
+                connecting_gone = true;
+            }
             hid_state.sequence++;
             hid_state.device_connected = false;
-            if (HID_SUBCLASS_BOOT_INTERFACE != dev_params.sub_class) {
+            if (hid_device_handle == mouse_handle) {
+                // The mouse is gone: let go of its buttons.
+                mouse_handle                 = NULL;
+                hid_state.mouse_released    |= hid_state.mouse.buttons.val;
+                hid_state.mouse.buttons.val  = 0;
+            }
+            if (hid_device_handle == gamepad_handle) {
                 // The pad is gone: forget its last report, so a keyboard that connects later does
                 // not bring a stale stick position back to life.
+                gamepad_handle               = NULL;
+                hid_state.gamepad_released  |= hid_state.gamepad.usage_buttons;
                 hid_state.gamepad_seen = false;
                 memset((void*)&hid_state.gamepad, 0, sizeof(hid_state.gamepad));
                 hid_state.gamepad.lx = hid_state.gamepad.ly = 128;
                 hid_state.gamepad.rx = hid_state.gamepad.ry = 128;
-            } else if (HID_PROTOCOL_MOUSE == dev_params.proto) {
-                // The mouse is gone, and it sends no report for the buttons that were down:
-                // let go of them here, or a reader of the state sees them down for ever. The
-                // distance it travelled stays, a reader counts on from there.
-                memset((void*)&hid_state.mouse, 0, sizeof(hid_state.mouse));
+                look.count           = 0;
             }
             taskEXIT_CRITICAL(&hid_state_lock);
             break;
@@ -660,27 +910,32 @@ void badge_hid_unregister_mouse_driver(void) {
 static void hid_host_device_event(hid_host_device_handle_t hid_device_handle, const hid_host_driver_event_t event,
                                   void* arg) {
     hid_host_dev_params_t dev_params;
-    ESP_ERROR_CHECK(hid_host_device_get_params(hid_device_handle, &dev_params));
+    HID_CHECK(hid_host_device_get_params(hid_device_handle, &dev_params));
 
     switch (event) {
         case HID_HOST_DRIVER_EVENT_CONNECTED:
             ESP_LOGI(TAG, "HID Device, protocol '%s' CONNECTED", hid_proto_name_str[dev_params.proto]);
 
+            taskENTER_CRITICAL(&hid_state_lock);
+            connecting      = hid_device_handle;
+            connecting_gone = false;
+            taskEXIT_CRITICAL(&hid_state_lock);
+
             const hid_host_device_config_t dev_config = {.callback = hid_host_interface_callback, .callback_arg = NULL};
-            ESP_ERROR_CHECK(hid_host_device_open(hid_device_handle, &dev_config));
+            HID_CHECK(hid_host_device_open(hid_device_handle, &dev_config));
 
             if (HID_SUBCLASS_BOOT_INTERFACE == dev_params.sub_class) {
                 if (HID_PROTOCOL_KEYBOARD == dev_params.proto) {
-                    ESP_ERROR_CHECK(hid_class_request_set_protocol(hid_device_handle, HID_REPORT_PROTOCOL_BOOT));
-                    ESP_ERROR_CHECK(hid_class_request_set_idle(hid_device_handle, 0, 0));
+                    HID_WARN(hid_class_request_set_protocol(hid_device_handle, HID_REPORT_PROTOCOL_BOOT));
+                    HID_WARN(hid_class_request_set_idle(hid_device_handle, 0, 0));
                 } else if (HID_PROTOCOL_MOUSE == dev_params.proto) {  // Luxury mouse support
-                    ESP_ERROR_CHECK(hid_class_request_set_protocol(hid_device_handle, HID_REPORT_PROTOCOL_REPORT));
+                    HID_WARN(hid_class_request_set_protocol(hid_device_handle, HID_REPORT_PROTOCOL_REPORT));
                 }
             }
-            ESP_ERROR_CHECK(hid_host_device_start(hid_device_handle));
+            HID_CHECK(hid_host_device_start(hid_device_handle));
 
             hid_host_dev_info_t info;
-            ESP_ERROR_CHECK(hid_host_get_device_info(hid_device_handle, &info));
+            HID_CHECK(hid_host_get_device_info(hid_device_handle, &info));
 
             char manufacturer[HID_STR_DESC_MAX_LENGTH];
             char product[HID_STR_DESC_MAX_LENGTH];
@@ -703,12 +958,33 @@ static void hid_host_device_event(hid_host_device_handle_t hid_device_handle, co
             size_t         desc_len = 0;
             const uint8_t* desc     = hid_host_get_report_descriptor(hid_device_handle, &desc_len);
 
-            ESP_ERROR_CHECK(decode_descriptor_register_driver(desc, desc_len, dev_params.proto, info.VID, info.PID));
+            // The layouts are replaced only while no mouse or pad uses them, so no report is
+            // decoded with a half-copied layout; the handle is set after the copy.
+            bool is_gamepad = false;
+            if (HID_PROTOCOL_KEYBOARD == dev_params.proto) {
+                decode_descriptor_register_driver(desc, desc_len, dev_params.proto, info.VID, info.PID);
+            } else if (HID_PROTOCOL_MOUSE == dev_params.proto) {
+                if (mouse_handle != NULL) {
+                    ESP_LOGW(TAG, "A mouse is already in use, ignoring this one");
+                } else if (decode_descriptor_register_driver(desc, desc_len, dev_params.proto, info.VID,
+                                                             info.PID) == ESP_OK &&
+                           !claim_handle(&mouse_handle, hid_device_handle)) {
+                    ESP_LOGW(TAG, "The mouse was unplugged while it connected");
+                }
+            } else if (gamepad_handle != NULL) {
+                ESP_LOGI(TAG, "A gamepad is already in use, ignoring this interface");
+            } else if (decode_descriptor_register_driver(desc, desc_len, dev_params.proto, info.VID, info.PID) ==
+                       ESP_OK) {
+                is_gamepad = claim_handle(&gamepad_handle, hid_device_handle);
+                if (!is_gamepad) {
+                    ESP_LOGW(TAG, "The gamepad was unplugged while it connected");
+                }
+            }
 
             // Some gamepads enumerate, hand out a report descriptor and then say nothing at all
             // until they are asked to start reporting. The hid-host component knows which ones
             // and what to send; sending it is up to us, since we hold the USB handle.
-            const hid_gamepad_quirk_t* quirk = badge_hid_gamepad_quirk();
+            const hid_gamepad_quirk_t* quirk = is_gamepad ? badge_hid_gamepad_quirk() : NULL;
             if (quirk != NULL && quirk->enable_report != NULL) {
                 uint8_t enable[8]  = {0};
                 size_t  enable_len = quirk->enable_report_length;
@@ -717,7 +993,7 @@ static void hid_host_device_event(hid_host_device_handle_t hid_device_handle, co
                 }
                 memcpy(enable, quirk->enable_report, enable_len);
                 ESP_LOGI(TAG, "%s needs a nudge before it reports, sending it", quirk->name);
-                ESP_ERROR_CHECK(hid_class_request_set_report(hid_device_handle, HID_REPORT_TYPE_FEATURE,
+                HID_WARN(hid_class_request_set_report(hid_device_handle, HID_REPORT_TYPE_FEATURE,
                                                              quirk->enable_report_id, enable, enable_len));
             }
 
@@ -745,8 +1021,8 @@ static void hid_client_task(void* arg) {
         if (xQueueReceive(hid_event_queue, &evt_queue, portMAX_DELAY)) {
             if (APP_EVENT == evt_queue.event_group) {
                 // User pressed button
-                usb_host_lib_info_t lib_info;
-                ESP_ERROR_CHECK(usb_host_lib_info(&lib_info));
+                usb_host_lib_info_t lib_info = {0};
+                HID_WARN(usb_host_lib_info(&lib_info));
                 if (lib_info.num_devices == 0) {
                     // End while cycle
                     break;
@@ -764,11 +1040,10 @@ static void hid_client_task(void* arg) {
     }
 
     ESP_LOGI(TAG, "HID Driver uninstall");
-    ESP_ERROR_CHECK(hid_host_uninstall());
-    QueueHandle_t queue = hid_event_queue;
-    hid_event_queue     = NULL;  // Nothing may post to it once it is gone
-    xQueueReset(queue);
-    vQueueDelete(queue);
+    HID_WARN(hid_host_uninstall());
+    // Nothing posts to the queue from now on; it is not deleted, because a callback that read
+    // the handle just before this may still post to it.
+    hid_event_queue = NULL;
 
     // A FreeRTOS task may not return. Falling off the end here aborts the whole firmware with
     // "Task hid_events should not return", which is a poor way to finish shutting down cleanly.
@@ -786,13 +1061,19 @@ static void usb_lib_task(void* arg) {
         .intr_flags     = ESP_INTR_FLAG_LEVEL1,
     };
 
-    ESP_ERROR_CHECK(usb_host_install(&host_config));
-    xTaskNotifyGive(arg);
+    const esp_err_t installed = usb_host_install(&host_config);
+    // Tell badge_hid_init() how it went: 1 installed, 2 failed.
+    xTaskNotify(arg, installed == ESP_OK ? 1 : 2, eSetValueWithOverwrite);
+    if (installed != ESP_OK) {
+        ESP_LOGE(TAG, "usb_host_install failed: %s", esp_err_to_name(installed));
+        vTaskDelete(NULL);
+        return;
+    }
 
-    // The host stays up until the HID driver is uninstalled (badge_hid_deinit()), which
+    // The host stays up until the HID driver has been uninstalled (badge_hid_deinit()), which
     // deregisters the last client: NO_CLIENTS. ALL_FREE alone only means the last device was
-    // unplugged; leaving then uninstalled the host with the HID client still registered, which
-    // aborted the firmware on every unplug. Found by the Descent port for the Tanmatsu.
+    // unplugged; leaving then, and uninstalling the host while the HID client is still
+    // registered, aborted the firmware on every unplug.
     bool freeing = false;
     while (true) {
         uint32_t event_flags = 0;
@@ -820,10 +1101,7 @@ static void usb_lib_task(void* arg) {
     ESP_LOGI(TAG, "USB shutdown");
     // Clean up USB Host
     vTaskDelay(10);  // Short delay to allow clients clean-up
-    esp_err_t res = usb_host_uninstall();
-    if (res != ESP_OK) {
-        ESP_LOGE(TAG, "usb_host_uninstall failed: %s", esp_err_to_name(res));
-    }
+    HID_WARN(usb_host_uninstall());
     vTaskDelete(NULL);
 }
 
@@ -838,13 +1116,17 @@ esp_err_t badge_hid_init(QueueHandle_t event_queue) {
      * Create usb_lib_task to:
      * - initialize USB Host library
      */
-    // Core 1: core 0 runs the game, and these tasks write the state the game reads.
-    task_created = xTaskCreatePinnedToCore(usb_lib_task, "usb_events", 4096, xTaskGetCurrentTaskHandle(), 2, NULL, 1);
+    // Core 1 unless the app says otherwise: core 0 runs the game, and these tasks write the state
+    // the game reads. An app whose own busy task holds core 1 asks for core 0.
+    task_created =
+        xTaskCreatePinnedToCore(usb_lib_task, "usb_events", 4096, xTaskGetCurrentTaskHandle(), 2, NULL, BADGE_HID_CORE);
     assert(task_created == pdTRUE);
 
-    // Wait for usb_lib_task to install the host. It either notifies or aborts in ESP_ERROR_CHECK,
-    // so this cannot hang, and waiting for good means this task outlives the notify.
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    // Wait for usb_lib_task to install the host. It always notifies, so this cannot hang, and
+    // waiting for good means this task outlives the notify.
+    if (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) != 1) {
+        return ESP_FAIL;
+    }
 
     // Before the driver is installed, so a device callback that fires early has a queue to post to.
     hid_event_queue = xQueueCreate(10, sizeof(app_event_queue_t));
@@ -857,13 +1139,17 @@ esp_err_t badge_hid_init(QueueHandle_t event_queue) {
     const hid_host_driver_config_t hid_host_driver_config = {.create_background_task = true,
                                                              .task_priority          = 5,
                                                              .stack_size             = 4096,
-                                                             .core_id                = 1,
+                                                             .core_id                = BADGE_HID_CORE,
                                                              .callback               = hid_host_device_callback,
                                                              .callback_arg           = NULL};
 
-    ESP_ERROR_CHECK(hid_host_install(&hid_host_driver_config));
+    const esp_err_t res = hid_host_install(&hid_host_driver_config);
+    if (res != ESP_OK) {
+        ESP_LOGE(TAG, "hid_host_install failed: %s", esp_err_to_name(res));
+        return res;
+    }
 
-    task_created = xTaskCreatePinnedToCore(hid_client_task, "hid_events", 4096, NULL, 2, NULL, 1);
+    task_created = xTaskCreatePinnedToCore(hid_client_task, "hid_events", 4096, NULL, 2, NULL, BADGE_HID_CORE);
     assert(task_created == pdTRUE);
 
     ESP_LOGI(TAG, "Subsystem initialized");

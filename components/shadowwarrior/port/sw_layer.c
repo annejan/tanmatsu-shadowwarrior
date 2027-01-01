@@ -498,6 +498,13 @@ void sw_layer_video_size(int* width, int* height)
     *height = frame ? frame_h : 200;
 }
 
+#ifndef SW_RELEASE
+const unsigned short* sw_layer_last_picture(void)
+{
+    return frame != NULL && display_ready && presented ? pictures[back ^ 1] : NULL;
+}
+#endif
+
 void sw_layer_toggle_fps(void)
 {
     show_fps = !show_fps;

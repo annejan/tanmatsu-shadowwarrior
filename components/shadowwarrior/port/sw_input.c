@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Keyboard and mouse for the Build engine, made from the badge's keys and a
-// USB mouse. This is the input half of jfbuild/src/sdlayer2.c; the other
+// Keyboard, mouse and gamepad for the Build engine, made from the badge's keys,
+// a USB mouse and a USB gamepad (port/sw_pad.c). This is the input half of jfbuild/src/sdlayer2.c; the other
 // half is port/sw_layer.c.
 //
 // The BSP reports PC set 1 scancodes, and those are what the engine wants,
@@ -39,8 +39,10 @@
 #include "audio.h"
 #include "sw_input.h"
 #include "sw_layer.h"
+#include "sw_pad.h"
 #include "sw_tanmatsu.h"
 #include "usb_mouse.h"
+#include "usb_pad.h"
 
 // The engine's headers come last: compat.h has macros with short names.
 #include "compat.h"
@@ -358,6 +360,16 @@ static void engine_key(uint8_t code, bool down, unsigned flags)
     }
 }
 
+void sw_input_key(unsigned char code, int down)
+{
+    engine_key(code, down != 0, 0);
+}
+
+void sw_input_type(int ch)
+{
+    type_char(ch);
+}
+
 static void repeat_key(void)
 {
     if (repeat_code == 0) {
@@ -555,7 +567,8 @@ static void release_all(void)
 // level. One key is three or four events, and a USB mouse sends one for
 // every report while a button is down. A lost key release is a key that
 // stays down. So a task takes the events from the BSP at once, and keeps
-// the ones the game wants in a queue with more room.
+// the ones the game wants in a queue with more room. It also looks at the
+// gamepad, every 10 ms.
 static QueueHandle_t bsp_queue, game_queue;
 static TaskHandle_t  drain_handle;
 static volatile bool stopped;
@@ -572,7 +585,9 @@ static void drain_task(void* arg)
     (void)arg;
     bsp_input_event_t event;
     for (;;) {
-        if (xQueueReceive(bsp_queue, &event, portMAX_DELAY) != pdTRUE) {
+        const bool received = xQueueReceive(bsp_queue, &event, pdMS_TO_TICKS(10)) == pdTRUE;
+        usb_pad_sample();
+        if (!received) {
             continue;
         }
         bool wanted = false;
@@ -598,9 +613,7 @@ static void drain_task(void* arg)
                         wanted = true;
                         break;
                     default:
-                        // Everything else also arrives as a scancode. A USB
-                        // mouse and a gamepad send navigation keys too, the
-                        // mouse without a release.
+                        // Everything else also arrives as a scancode.
                         break;
                 }
                 break;
@@ -635,6 +648,19 @@ static void start_drain(void)
         game_queue = bsp_queue;
     }
 }
+
+#ifndef SW_RELEASE
+void sw_input_script_key(unsigned code, int down)
+{
+    const bsp_input_event_t event = {
+        .type                   = INPUT_EVENT_TYPE_SCANCODE,
+        .args_scancode.scancode = code | (down ? 0 : BSP_INPUT_SCANCODE_RELEASE_MODIFIER),
+    };
+    if (game_queue != NULL) {
+        xQueueSend(game_queue, &event, 0);
+    }
+}
+#endif
 
 void sw_input_stop(void)
 {
@@ -760,6 +786,7 @@ void sw_input_pump(void)
         release_all();
     }
     poll_mouse();
+    sw_pad_poll();
     repeat_key();
 }
 
@@ -832,10 +859,12 @@ static char        char_key_names[sizeof(plain_chars)][2];
 
 int initinput(void)
 {
-    // A keyboard and a mouse. The mouse counts as there also when none is
-    // connected, or the game would never ask for one that comes later. No
-    // joystick: see getjoyname().
-    inputdevices   = 1 | 2;
+    // A keyboard, a mouse and a gamepad. The mouse and the gamepad count as
+    // there also when none is connected, or the game would never ask for one
+    // that comes later. The numbers are those of an SDL game controller.
+    inputdevices   = 1 | 2 | 4;
+    joynumaxes     = 6;
+    joynumbuttons  = 15;
     mouse_acquired = 0;
 
     for (int i = 0; i < 256; i++) {
@@ -869,13 +898,11 @@ const char* getkeyname(int num)
     return key_names[num] != NULL ? key_names[num] : "";
 }
 
-// No gamepad yet. badge_hid knows USB gamepads, but the engine asks only
-// once, at the start, if there is one, and the USB host starts later. The
-// game's joystick menu copies this name without a look at it, so it is
-// never NULL.
+// The names of the gamepad's axes, for the game's menu of them. The names of
+// the buttons are in that menu.
 const char* getjoyname(int what, int num)
 {
-    (void)what;
-    (void)num;
-    return "";
+    static const char* const axes[] = {"Left Stick X", "Left Stick Y", "Right Stick X",
+                                       "Right Stick Y", "Left Trigger", "Right Trigger"};
+    return what == 0 && (unsigned)num < sizeof(axes) / sizeof(axes[0]) ? axes[num] : "";
 }

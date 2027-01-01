@@ -4,7 +4,8 @@
 // USB mouse support through badge_hid (from tanmatsu-lara). badge_hid keeps a
 // running total of how far the mouse moved and which buttons are down;
 // sw_input_pump() (port/sw_input.c) asks for the changes. USB keyboards
-// go straight into the BSP's input queue, like the built-in one.
+// go straight into the BSP's input queue, like the built-in one. A
+// gamepad is in usb_pad.c.
 
 #include "usb_mouse.h"
 
@@ -19,11 +20,8 @@ static char const TAG[] = "usb_mouse";
 
 static volatile bool started;
 
-static void usb_mouse_task(void* arg) {
-    (void)arg;
-
-    // Let the game get through its start before the USB host claims its share.
-    vTaskDelay(pdMS_TO_TICKS(3000));
+static void usb_host_task(void* arg) {
+    vTaskDelay(pdMS_TO_TICKS((intptr_t)arg));
 
     esp_err_t err = bsp_power_set_usb_host_boost_enabled(true);
     if (err != ESP_OK) {
@@ -46,10 +44,19 @@ static void usb_mouse_task(void* arg) {
     vTaskDelete(NULL);
 }
 
-void usb_mouse_start(void) {
+void usb_host_start(int delay_ms) {
+    static bool begun;
+    if (begun) {
+        return;
+    }
+    begun = true;
     // The HID host logs every report.
     esp_log_level_set("BADGE_HID_HOST", ESP_LOG_WARN);
-    xTaskCreatePinnedToCore(usb_mouse_task, "sw-usb", 4096, NULL, 4, NULL, 1);
+    xTaskCreatePinnedToCore(usb_host_task, "sw-usb", 4096, (void*)(intptr_t)delay_ms, 4, NULL, 1);
+}
+
+bool usb_host_started(void) {
+    return started;
 }
 
 bool usb_mouse_poll(int* dx, int* dy, int* wheel, uint8_t* buttons) {

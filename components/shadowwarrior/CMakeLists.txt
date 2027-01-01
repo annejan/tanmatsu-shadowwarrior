@@ -94,7 +94,7 @@ set(engine_srcs
 )
 
 # The game (GAMEOBJS in jfsw/Makefile, and version.c). config.c, game.c,
-# grpscan.c and sounds.c are patched copies, see below. Not here: the map editor
+# grpscan.c, menus.c and sounds.c are patched copies, see below. Not here: the map editor
 # (jnstub.c, brooms.c, bldscript.c, jbhlp.c), the start-up windows
 # (startwin_game.c, startgtk_game.c) and the window icon (rsrc/game_bmp.c).
 set(game_srcs
@@ -126,7 +126,7 @@ set(game_srcs
     ${J}/src/lava.c
     ${J}/src/light.c
     ${J}/src/mclip.c
-    ${J}/src/menus.c
+    ${GEN}/src/menus.c
     ${J}/src/miscactr.c
     ${J}/src/morph.c
     ${J}/src/net.c
@@ -175,7 +175,7 @@ set(game_srcs
 # The game's support library: keys, mouse, settings files, animations.
 set(mact_srcs
     ${J}/jfmact/animlib.c
-    ${J}/jfmact/control.c
+    ${GEN}/jfmact/control.c
     ${J}/jfmact/file_lib.c
     ${J}/jfmact/keyboard.c
     ${J}/jfmact/mathutil.c
@@ -205,20 +205,25 @@ set(port_engine_srcs
     port/sw_engine.c
     port/sw_input.c
     port/sw_layer.c
+    port/sw_pad.c
 )
 
 set(port_srcs
     port/audio.c
+    port/autorun.c
     port/crashlog.c
     port/display.c
     port/music_tanmatsu.cpp
+    port/padscript.c
     port/sdlog.c
     port/stb_vorbis.c
     port/sw_audio.c
     port/sw_cd.c
     port/sw_music.c
     port/sw_tanmatsu.c
+    port/tpk_audio_launcher.c
     port/usb_mouse.c
+    port/usb_pad.c
 )
 
 # ---------------------------------------------------------------------------
@@ -266,12 +271,18 @@ sw_patched_copy(jfbuild/src/engine.c
 #    answer is not the file that was asked for, forget the answer: the game
 #    then loads the file of SWGRP as it is, and looks in it whether it is
 #    the registered game or the shareware, as upstream does for a file it
-#    does not know. Without SWGRP nothing changes.
+#    does not know. Without SWGRP nothing changes;
+#  - the credits stop for the gamepad (port/sw_pad.c);
+#  - the gamepad's left trigger sends the number key of the weapon in hand:
+#    that is how the game changes what a weapon fires, and it has no function
+#    for it that a button can have.
 sw_patched_copy(src/game.c
     "loadpics(filename, 32*1048576)" "loadpics(filename, SW_CACHE_SIZE)"
     "ScreenWidth = 640" "ScreenWidth = 320"
     "ScreenHeight = 480" "ScreenHeight = 200"
-    "gamegrp = IdentifyGroup(grpfile)" "gamegrp = IdentifyGroup(grpfile), gamegrp = (getenv(\"SWGRP\") && gamegrp && Bstrcasecmp(gamegrp->name, grpfile)) ? NULL : gamegrp")
+    "gamegrp = IdentifyGroup(grpfile)" "gamegrp = IdentifyGroup(grpfile), gamegrp = (getenv(\"SWGRP\") && gamegrp && Bstrcasecmp(gamegrp->name, grpfile)) ? NULL : gamegrp"
+    "if (!SongIsPlaying())" "if (!SongIsPlaying() || KEY_PRESSED(SW_KEY_PAD))"
+    "SET(loc->bits, inv_hotkey<<SK_INV_HOTKEY_BIT0)" "SET(loc->bits, inv_hotkey<<SK_INV_HOTKEY_BIT0), sw_pad_weapon_mode(&loc->bits)")
 
 # config.c:
 #  - the game starts in 640x480 when it has no settings yet. 320x200 is the
@@ -300,7 +311,14 @@ sw_patched_copy(src/game.c
 #    sound library's driver table, and the badge has one driver for all.
 #    Another number than 0 (a file from a PC) asks for a driver that is not
 #    there, and then no track*.ogg plays. Sound and music are switched on
-#    and off in the game's menu, not here.
+#    and off in the game's menu, not here;
+#  - the gamepad. The "classic" set of buttons is for a joystick of 1997 and
+#    does not fire with the trigger, so everybody starts with the "modern" one,
+#    with the buttons filled in that it leaves empty (A, B, X, Y, Back, Guide,
+#    Start and the two sticks are 0 to 8);
+#  - a swbadge.cfg of version 0.1 has the classic set in it, because the game
+#    writes all its settings. The lines have other names now, so that set does
+#    not come back, and the player's keys and mouse buttons stay.
 sw_patched_copy(src/config.c
     "ScreenWidth = 640" "ScreenWidth = 320"
     "ScreenHeight = 480" "ScreenHeight = 200"
@@ -309,7 +327,29 @@ sw_patched_copy(src/config.c
     "CONTROL_MapKey( i, k1, k2 )" "(f == gamefunc_Show_Console ? (void)OSD_CaptureKey(k1) : CONTROL_MapKey( f, k1, k2 ))"
     "gs.MouseInvert = 0" "gs.MouseInvert = 0, mousedefaults[4] = \"Next_Weapon\", mousedefaults[5] = \"Previous_Weapon\""
     "{SETUPFILENAME}" "{\"swbadge.cfg\"}"
-    "\"MusicDevice\",&MusicDevice)" "\"MusicDevice\",&MusicDevice), FXDevice = 0, MusicDevice = 0")
+    "\"MusicDevice\",&MusicDevice)" "\"MusicDevice\",&MusicDevice), FXDevice = 0, MusicDevice = 0"
+    "CONFIG_SetJoystickDefaults(CONFIG_DEFAULTS_CLASSIC)" "CONFIG_SetJoystickDefaults(CONFIG_DEFAULTS_MODERN)"
+    "joydefaultset = joystickdefaults_modern" "joydefaultset = joystickdefaults_modern, joydefaultset[3] = \"Inventory\", joydefaultset[7] = \"TurnAround\", joydefaultset[8] = \"Center_View\""
+    "\"JoystickButton" "\"GamepadButton"
+    "\"JoystickAnalog" "\"GamepadAnalog"
+    "\"JoystickDigital" "\"GamepadDigital")
+
+# menus.c:
+#  - "classic defaults" are for the keys and the mouse. The gamepad keeps its
+#    one good set, see config.c;
+#  - B and Start of the gamepad leave the question for a key to assign, which
+#    only takes a key;
+#  - a menu moves again for each 90 ms that a direction is down, and misses a
+#    short tap in between: the gamepad has its own steps, sw_pad_menu_step().
+sw_patched_copy(src/menus.c
+    "CONFIG_SetJoystickDefaults(CONFIG_DEFAULTS_CLASSIC)" "CONFIG_SetJoystickDefaults(CONFIG_DEFAULTS_MODERN)"
+    "sc = KB_GetLastScanCode()" "sc = sw_pad_cancel() ? KEYSC_ESC : KB_GetLastScanCode()"
+    "if(totalclock - limitmove > REPEAT_DELAY && !select_held)" "if(sw_pad_menu_step(mnu_input_buffered.dir, totalclock - limitmove > REPEAT_DELAY) && !select_held)")
+
+# control.c:
+#  - what a stick of the gamepad does, see sw_pad_axis() in port/sw_pad.c.
+sw_patched_copy(jfmact/control.c
+    "+= set[axis].analog >> shiftval" "+= sw_pad_axis(set[axis].analog, axis, map[axis].analogmap, shiftval)")
 
 # grpscan.c:
 #  - the game tells its versions apart by the checksum of the whole GRP
@@ -344,7 +384,7 @@ sw_patched_copy(src/sounds.c
 idf_component_register(
     SRCS ${engine_srcs} ${game_srcs} ${mact_srcs} ${audio_srcs} ${port_engine_srcs} ${port_srcs}
     INCLUDE_DIRS port
-    PRIV_REQUIRES adlmidi badge-bsp badge_hid bootloader_support esp_driver_i2s esp_lcd esp_driver_ppa esp_mm esp_pm esp_timer
+    PRIV_REQUIRES adlmidi badge-bsp badge_hid bootloader_support esp_driver_i2s esp_lcd esp_driver_ppa esp_mm esp_pm esp_timer nvs_flash
     LDFRAGMENTS linker.lf
 )
 

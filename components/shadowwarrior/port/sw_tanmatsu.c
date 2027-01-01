@@ -6,6 +6,7 @@
 
 #include "sw_tanmatsu.h"
 
+#include "autorun.h"
 #include "sdlog.h"
 #include "sw_audio.h"
 #include "sw_input.h"
@@ -193,7 +194,9 @@ void sw_tanmatsu_start(const char* grp_name, void (*show_error_function)(const c
         }
         sw_tanmatsu_quit();
     }
-    usb_mouse_start();
+    // Let the game get through its start before the USB host claims its share.
+    usb_host_start(3000);
+    autorun_start();
 #ifndef SW_RELEASE
     xTaskCreatePinnedToCore(heartbeat_task, "sw-heartbeat", 3072, NULL, 2, NULL, 1);
 #endif
@@ -398,7 +401,7 @@ static void listing_read(void) {
 // True when `path`, as the game gave it, is a name in SW_DATA_DIR that is
 // not there. FAT does not tell capitals from small letters.
 static bool known_missing(const char* path) {
-    if (path == NULL || path[0] == '/' || listing_useless) {
+    if (path == NULL || path[0] == '/' || listing_useless || autorun_own_file(path)) {
         return false;
     }
     while (path[0] == '.' && (path[1] == '/' || path[1] == '\\')) {
@@ -434,7 +437,8 @@ static const char* absolute(const char* path, char* buf) {
     if (path[0] == '.' && path[1] == '\0') {
         path++;
     }
-    int n = snprintf(buf, PATH_SIZE, "%s%s%s", SW_DATA_DIR, path[0] ? "/" : "", path);
+    int n = snprintf(buf, PATH_SIZE, "%s%s%s%s", SW_DATA_DIR,
+                     autorun_own_file(path) ? "/" AUTORUN_SAVE_FOLDER : "", path[0] ? "/" : "", path);
     if (n >= PATH_SIZE) {
         n = PATH_SIZE - 1;
     }

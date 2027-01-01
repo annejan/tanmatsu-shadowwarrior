@@ -8,10 +8,11 @@ renderer of his Build engine port
 ([jfbuild](https://github.com/jonof/jfbuild)).
 
 > **Status: new, and little tested.** The registered game plays on the
-> Tanmatsu, with sound, music and a USB mouse: 35 to 43 frames per second in
-> the first level at 320×200, and 14 at 800×480. The add-ons Wanton
+> Tanmatsu, with sound, music, a USB mouse and a USB gamepad: 35 to 43 frames
+> per second in the first level at 320×200, and 14 at 800×480. The add-ons Wanton
 > Destruction and Twin Dragon run too, and saved games load. Only the first
 > levels are tested. Not tested yet: the shareware version.
+> [CHANGELOG.md](CHANGELOG.md) has what is new in version 0.2.0.
 
 The app is also set up for the Konsool, which is the same hardware.
 
@@ -54,7 +55,8 @@ chip, as on a Sound Blaster, with the instruments of the DOS game.
 
 The app knows the original GRP files by their size, so a file can have
 another name. With more than one game in the folder, the app asks which
-one to start: choose with the up and down arrow keys and press Enter.
+one to start: choose with the up and down arrow keys and press Enter, or with
+a gamepad and A.
 
 The game keeps its settings (`swbadge.cfg`) and saved games (`game0.sav` to
 `game9.sav`) in `/shadowwarrior`. The DOS game's `SW.CFG` has other
@@ -62,53 +64,59 @@ settings: the app does not read it, so it does no harm in the folder.
 
 ## Controls
 
-The keys are Shadow Warrior's own, in its classic layout. The defaults are:
+The keys are Shadow Warrior's own, in its classic layout. These are the
+defaults:
 
-| Key | Action |
-|---|---|
-| Arrow keys | Walk and turn |
-| Left space bar | Fire (left Ctrl) |
-| Middle space bar | Open doors, use switches (space) |
-| Right space bar | Strafe: the arrow keys step sideways (left Alt) |
-| Comma, period | Step left, right |
-| A, Z | Jump, crouch |
-| Shift | Run |
-| Backspace | Turn around |
-| 1 to 0 | Weapons |
-| Apostrophe, semicolon | Next, previous weapon |
-| Fn + up, down arrow | Look up, down (Page Up, Page Down) |
-| Fn + left, right arrow | Aim up, down (Home, End) |
-| Fn + Enter | Centre the view (keypad 5) |
-| Fn + C | Auto run on or off (Caps Lock) |
-| Fn + H | Holster the weapon (Scroll Lock) |
-| Fn + P | Pause |
-| Enter | Use the inventory item |
-| [ and ] | Previous, next inventory item |
-| M, S, N, G, F, C | Medkit, smoke bomb, night vision, gas bomb, flash bomb, caltrops |
-| Tab | Map. In the map, F is the follow mode |
-| - and = | Smaller, larger picture |
-| U | Mouse aiming on or off |
-| I | Crosshair on or off |
-| Esc | Menu |
-| F1, F2, F3, F4, F6 | Help, save, load, sound menu, quick save |
-| Fn + F1 to F6 | The game's F7 to F12: outside view, messages, quick load, quit, brightness, screenshot |
-| Fn + backquote | The console (Num Lock) |
-| Fn + Backspace, Fn + Tab | Delete, Insert |
-| Volume keys | Speaker volume |
-| Fn + F | Show or hide the frame rate |
+| Badge or USB keyboard | USB gamepad | USB mouse | Action |
+|---|---|---|---|
+| Up, down arrow | Left stick | Forward, back; middle button for forward | Walk |
+| Left, right arrow | Right stick | Left, right | Turn |
+| Comma, period; or right space bar (left Alt) with the left, right arrow | Left stick | Right button, with left and right | Step sideways |
+| Left space bar (left Ctrl) | Right trigger | Left button | Fire |
+| The number of the weapon in hand | Left trigger | | The weapon's other way to fire |
+| Middle space bar (space) | X | | Open doors, use switches |
+| A, Z | A, B | | Jump, crouch |
+| Apostrophe, semicolon | Right, left shoulder | Wheel | Next, previous weapon |
+| 1 to 0 | | | Weapons |
+| Enter | Y, or d-pad up | | Use the inventory item |
+| [ and ] | D-pad left, right | | Previous, next inventory item |
+| M | D-pad down | | Medkit |
+| S, N, G, F, C | | | Smoke bomb, night vision, gas bomb, flash bomb, caltrops |
+| Shift | | | Run |
+| Backspace | Press the left stick | | Turn around |
+| Fn + up, down arrow (Page Up, Page Down) | Right stick | | Look up, down |
+| Fn + left, right arrow (Home, End) | Right stick | Forward, back with mouse aiming | Aim up, down |
+| Fn + Enter (keypad 5) | Press the right stick | | Centre the view |
+| Fn + C (Caps Lock) | | | Auto run on or off |
+| Fn + H (Scroll Lock) | | | Holster the weapon |
+| Fn + P | | | Pause |
+| Tab | Back | | Map. In the map, F is the follow mode |
+| - and = | | | Smaller, larger picture |
+| U | | | Mouse aiming on or off |
+| I | | | Crosshair on or off |
+| Esc | Start | | Menu |
+| F1, F2, F3, F4, F6 | | | Help, save, load, sound menu, quick save |
+| Fn + F1 to F6 | | | The game's F7 to F12: outside view, messages, quick load, quit, brightness, screenshot |
+| Fn + backquote (Num Lock) | | | The console |
+| Fn + Backspace, Fn + Tab | | | Delete, Insert |
+| Volume keys | | | Volume; the game starts at the launcher's |
+| Fn + F | | | Show or hide the frame rate |
+
+The mouse and the gamepad go in the USB-A port, before the start or later. In
+the menus, the left stick or the d-pad of the gamepad moves, A chooses and says
+yes, and B goes back and says no. A game that you save with the gamepad gets a
+name like "GAME 1". When Lo Wang is dead, A starts the level again, although the
+game asks for the space bar. On the map, Start does nothing: press Back until the
+map is gone. Only B stops the film after the first episode.
 
 The game ignores its F keys while Strafe (the right space bar) or Run
 (Shift) is held. In a network game they send taunts and messages then, and
 the app has no network games.
 
 You can change the keys in the options menu: Input Menu, Keys Setup. There,
-Fn + Backspace (Delete) takes a key away.
-
-A USB mouse in the USB-A port also works. It turns and walks, and its
-buttons are: left to fire, right to strafe, middle to walk forward, and the
-wheel for the next and the previous weapon. With mouse aiming on (U), it
-looks up and down. You can change the buttons in Input Menu, Mouse Buttons
-Setup. A USB keyboard works too. A USB gamepad does not work yet.
+Fn + Backspace (Delete) takes a key away. Mouse Buttons Setup and Controller
+Buttons Setup are for the buttons of the mouse and the gamepad. Controller Axes
+Setup has the speed and the direction of the sticks.
 
 The game starts in 320×200, the resolution it was made for. The options
 menu has more in Screen Menu: 400×240, 640×400 and 800×480. The larger
@@ -138,8 +146,11 @@ Use `DEVICE=konsool` for the Konsool.
 
 This is the debug build. It writes a log to `/sd/shadowwarrior/log.txt` and
 the game's messages to `/sd/shadowwarrior/stdout.txt`. After a crash, it
-writes a report to the log of the next run. Add `RELEASE=1` to `make build`
-and `make install` for the release build, which leaves all that out.
+writes a report to the log of the next run. It also plays a script of keys and
+of a made-up gamepad, `/sd/shadowwarrior/keys.txt`, with nobody at the badge: see
+`components/shadowwarrior/port/autorun.h`. The same script runs on a PC, see
+`tools/host`. Add `RELEASE=1` to `make build` and `make install` for the release
+build, which leaves all that out.
 
 ## How it works
 
@@ -161,7 +172,9 @@ and `make install` for the release build, which leaves all that out.
     onto the 800×480 panel. Up to 400×240, the picture that the engine
     draws in is in internal RAM, which is faster than PSRAM.
   - `sw_input.c` gives the engine the BSP's PC scancodes and the USB mouse
-    (`usb_mouse.c`, `components/badge_hid`).
+    (`usb_mouse.c`, `components/badge_hid`). `sw_pad.c` gives it the USB
+    gamepad (`usb_pad.c`) as the controller that SDL would give, and presses a
+    key where the game only takes keys.
 - The game's sound library mixes into a buffer that a sound card driver
   plays. `port/sw_audio.c` is that driver. The library chooses a driver
   from a table with a row for SDL: the driver has the names of that row
@@ -219,9 +232,10 @@ Shadow Warrior for Tanmatsu has two licences, like JFShadowWarrior:
 | Shadow Warrior (`components/shadowwarrior/jfsw/src`) | GPL-2.0-or-later |
 | The game's support library (`components/shadowwarrior/jfsw/jfmact`) | GPL-2.0-or-later |
 | The game's sound library (`components/shadowwarrior/jfsw/jfaudiolib`) | GPL-2.0-or-later |
-| Tanmatsu port (`main/`, `components/shadowwarrior/port/`, `components/shadowwarrior/tools/`) | GPL-3.0-or-later |
+| Tanmatsu port (`main/`, `components/shadowwarrior/port/`, `components/shadowwarrior/tools/`, `tools/host/`) | GPL-3.0-or-later |
 | `port/display.c`, `port/display.h` (from tanmatsu-lara) | MIT |
 | `port/sdlog.c`, `port/sdlog.h`, `port/audio.c`, `port/audio.h` (from tanmatsu-lara) | BSD-2-Clause |
+| `port/tpk_audio_launcher.c`, `port/tpk_audio_launcher.h` (from tanmatsu-port-kit) | BSD-2-Clause |
 | `port/stb_vorbis.c` (stb_vorbis by Sean Barrett) | MIT or Unlicense (public domain) |
 | libADLMIDI (`components/adlmidi/libADLMIDI`) | GPL-3.0-or-later, with parts under GPL-2.0-or-later, LGPL-2.1-or-later, MIT and BSL-1.0 |
 | libADLMIDI component glue (`components/adlmidi`) | MIT |

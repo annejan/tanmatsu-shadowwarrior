@@ -18,13 +18,33 @@
 #include "hid_gamepad.h"
 #include "hid_layout.h"
 
+/// @brief How a pad numbers its buttons
+///
+/// HID numbers the buttons of a gamepad but does not say what they are called, and the pads do
+/// not agree. Each of these is one convention, and decides which name each number gets.
+typedef enum {
+    /// The numbering Linux and Android name: 1 A, 2 B, 4 X, 5 Y, 7 and 8 the shoulders. Stadia,
+    /// 8BitDo and most pads made for Android.
+    GAMEPAD_NUMBERING_STANDARD,
+    /// DualShock 4, DualSense and their clones: 1 Square, 2 Cross, 3 Circle, 4 Triangle, 5 and 6
+    /// the shoulders, 7 and 8 the triggers, 9 Share, 10 Options, 11 and 12 the stick presses.
+    /// Also an ordinary DirectInput pad with twelve buttons (a Logitech F310 in its D mode).
+    GAMEPAD_NUMBERING_PLAYSTATION,
+    /// DualShock 3: 1 Select, 2 and 3 the stick presses, 4 Start, 5 to 8 the d-pad, 9 and 10 the
+    /// triggers, 11 and 12 the shoulders, 13 Triangle, 14 Circle, 15 Cross, 16 Square, 17 PS.
+    GAMEPAD_NUMBERING_DUALSHOCK3,
+} gamepad_numbering_t;
+
 /// @brief One gamepad report, with the buttons named the way this project uses them
 ///
-/// Buttons come out of the device in the order it reports them, so button one lands in a, button
-/// two in b and so on. What they are labelled on the pad is anyone's guess; the names are what
-/// this firmware calls them. Buttons past the fifteenth do not fit and are dropped.
+/// The names are by position on the pad, as on an Xbox pad: a is the bottom face button, b the
+/// right one, x the left one and y the top one, whatever the pad prints on them. Which button
+/// number gets which name depends on how the pad numbers them, see gamepad_numbering_t.
 typedef struct {
     uint8_t report_id;
+
+    /// How this pad numbers its buttons, which decided the names below
+    gamepad_numbering_t numbering;
 
     union {
         struct {
@@ -68,8 +88,7 @@ typedef struct {
     uint8_t lx, ly;
     uint8_t rx, ry;
 
-    /// Analog triggers. The Simulation page they live on is not parsed yet, so these read zero
-    /// on every device for now.
+    /// Analog triggers, 0 released and 255 pulled all the way. Zero on a pad without them.
     uint8_t lt, rt;
 
     /// Every button that is down, numbered the way the descriptor numbers them: bit n is set when
@@ -99,6 +118,9 @@ typedef struct {
     /// Horizontal wheel. Mice report it through Consumer AC Pan, which is not parsed yet, so
     /// this reads zero for now.
     int8_t  tilt;
+    /// False for a report that is not the mouse's own (another report ID: a battery level, a
+    /// media key), which says nothing about the buttons
+    bool    valid;
 } mouse_report_t;
 
 /// @brief Decode one report with the layout that was worked out when the device connected
@@ -107,7 +129,11 @@ gamepad_report_t handle_gamepad_event(const uint8_t* const data, const int lengt
 
 /// @brief Decode one report with a layout of your own, which is what the tests do
 mouse_report_t   parse_mouse_report(const uint8_t* const data, const int length, const hid_layout_t* layout);
-gamepad_report_t parse_gamepad_report(const uint8_t* const data, const int length, const hid_gamepad_t* gamepad);
+gamepad_report_t parse_gamepad_report(const uint8_t* const data, const int length, const hid_gamepad_t* gamepad,
+                                      gamepad_numbering_t numbering);
+
+/// @brief Work out how a pad numbers its buttons, from its IDs and the shape of its descriptor
+gamepad_numbering_t gamepad_numbering(const hid_gamepad_t* gamepad, uint16_t vid, uint16_t pid);
 
 /// @brief Work out how to read the reports of a device that just connected
 ///

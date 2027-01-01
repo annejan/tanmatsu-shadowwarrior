@@ -28,6 +28,13 @@ void sw_layer_video_size(int* width, int* height);
 /// task. Call from the game task.
 void sw_layer_skip_time(void);
 
+#ifndef SW_RELEASE
+/// The picture that the game showed last, RGB565 and as large as
+/// sw_layer_video_size() says, or NULL. The game goes on drawing: copy it at
+/// once. For a run by script (autorun.h).
+const unsigned short* sw_layer_last_picture(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
