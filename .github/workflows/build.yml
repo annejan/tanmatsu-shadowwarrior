@@ -20,7 +20,7 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    container: espressif/idf:v6.0.2
+    container: mirror.gcr.io/espressif/idf:v6.1.1
     strategy:
       fail-fast: false
       matrix:

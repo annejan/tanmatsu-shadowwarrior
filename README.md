@@ -130,7 +130,7 @@ game hangs, press the power button a second time.
 
 ## Building
 
-Install ESP-IDF v6.0.2 (`make prepare`), or put the path of an existing copy
+Install ESP-IDF v6.1.1 (`make prepare`), or put the path of an existing copy
 in a file called `.IDF_PATH`. Then:
 
 ```sh
