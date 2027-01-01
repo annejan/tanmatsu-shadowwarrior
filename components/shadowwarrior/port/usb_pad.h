@@ -47,6 +47,17 @@ void usb_pad_sample(void);
 /// down since the last call.
 unsigned usb_pad_buttons(unsigned* pressed);
 
+/// The same, in order, for a game: the next button that went down or up. It
+/// stays the next one until usb_pad_change_done(), so the game can take it when
+/// it has looked at the one before. No tap is lost, however slow a picture is.
+/// usb_pad_buttons() throws away what nobody took.
+bool usb_pad_change(int* button, bool* down);
+void usb_pad_change_done(void);
+
+/// Of the buttons in `held`, the ones that are up with no change left that says
+/// so: there were more changes than there is room for.
+unsigned usb_pad_lost(unsigned held);
+
 /// The sticks: left x and y, right x and y, each -1 to 1 (right and down), 0
 /// in the dead zone. False when there is no gamepad.
 bool usb_pad_sticks(float axes[4]);

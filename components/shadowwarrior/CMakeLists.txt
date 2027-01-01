@@ -347,8 +347,10 @@ sw_patched_copy(src/menus.c
     "if(totalclock - limitmove > REPEAT_DELAY && !select_held)" "if(sw_pad_menu_step(mnu_input_buffered.dir, totalclock - limitmove > REPEAT_DELAY) && !select_held)")
 
 # control.c:
-#  - what a stick of the gamepad does, see sw_pad_axis() in port/sw_pad.c.
+#  - what a stick of the gamepad does, see sw_pad_axis() in port/sw_pad.c;
+#  - sw_pad.c hears when the game looks at the buttons, and loses no tap.
 sw_patched_copy(jfmact/control.c
+    "		CONTROL_GetJoyDelta()" "		sw_pad_looked(), CONTROL_GetJoyDelta()"
     "+= set[axis].analog >> shiftval" "+= sw_pad_axis(set[axis].analog, axis, map[axis].analogmap, shiftval)")
 
 # grpscan.c:

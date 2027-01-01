@@ -22,6 +22,28 @@ static atomic_uint now_down, pressed;
 static atomic_uint sticks = CENTRE;  // four bytes: left x, left y, right x, right y
 static atomic_bool present;
 
+// What went down and up, in order. usb_pad_sample() writes, one reader reads.
+#define CHANGES 64
+static uint8_t     change[CHANGES];
+static atomic_uint written, taken;
+
+static void note_changes(unsigned before, unsigned now) {
+    for (int i = 0; i < PAD_BUTTONS; i++) {
+        const unsigned at = atomic_load(&written);
+        if (((before ^ now) >> i & 1) && at - atomic_load(&taken) < CHANGES) {
+            change[at % CHANGES] = (uint8_t)(i | (now >> i & 1) << 7);
+            atomic_store(&written, at + 1);
+        }
+#ifndef SW_RELEASE
+        if (((before ^ now) >> i & 1) && i < PAD_STICK_UP) {
+            static const char names[][6] = {"A",  "B",  "X",  "Y",  "Back", "Start", "L1",   "R1",
+                                            "L2", "R2", "L3", "R3", "up",   "down",  "left", "right"};
+            ESP_LOGI("usb_pad", "%s %s", names[i], now >> i & 1 ? "down" : "up");
+        }
+#endif
+    }
+}
+
 // A trigger or a stick counts as a button from `on`, until it is back at `off`.
 static bool past(int value, bool was, int on, int off) {
     return value > (was ? off : on);
@@ -85,13 +107,34 @@ void usb_pad_sample(void) {
         atomic_store(&sticks, CENTRE);
     }
     atomic_store(&present, st.gamepad_seen);
+    note_changes(before, now);  // first: see usb_pad_lost()
     atomic_store(&now_down, now);
     atomic_fetch_or(&pressed, now & ~before);
 }
 
 unsigned usb_pad_buttons(unsigned* went_down) {
     *went_down = atomic_exchange(&pressed, 0);
+    atomic_store(&taken, atomic_load(&written));
     return atomic_load(&now_down);
+}
+
+bool usb_pad_change(int* button, bool* down) {
+    const unsigned at = atomic_load(&taken);
+    if (at == atomic_load(&written)) {
+        return false;
+    }
+    *button = change[at % CHANGES] & 0x7F;
+    *down   = change[at % CHANGES] >> 7;
+    return true;
+}
+
+void usb_pad_change_done(void) {
+    atomic_fetch_add(&taken, 1);
+}
+
+unsigned usb_pad_lost(unsigned held) {
+    const unsigned down = atomic_load(&now_down);
+    return atomic_load(&taken) == atomic_load(&written) ? held & ~down : 0;
 }
 
 // Round, and from 0 at the edge of the dead zone to 1 at the end.

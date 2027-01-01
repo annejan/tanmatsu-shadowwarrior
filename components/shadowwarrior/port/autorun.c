@@ -95,6 +95,7 @@ static void pad(const char* line) {
             down_for(ms);
         }
         good = padscript_button(name, false) && good;
+        down_for(30);  // or the next press of a late script is the same one
     }
     if (!good) {
         ESP_LOGE(TAG, "No button \"%s\"", what);
@@ -136,7 +137,7 @@ static void autorun_task(void* arg) {
     while (!with_list && sw_layer_last_picture() == NULL) {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
-    const int64_t begin = esp_timer_get_time();
+    int64_t       begin = esp_timer_get_time();
     char          line[80], what[16];
     while (fgets(line, sizeof(line), script) != NULL) {
         float at;
@@ -147,6 +148,8 @@ static void autorun_task(void* arg) {
         const int64_t wait = begin + (int64_t)(at * 1000000) - esp_timer_get_time();
         if (wait > 0) {
             vTaskDelay(pdMS_TO_TICKS(wait / 1000));
+        } else {
+            begin -= wait;  // late, after a slow picture: the rest keeps its distances
         }
         line[strcspn(line, "\r\n")] = '\0';
         ESP_LOGI(TAG, "AUTORUN %s", line);

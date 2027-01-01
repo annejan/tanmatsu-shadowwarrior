@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -241,13 +242,17 @@ esp_err_t display_set_picture_size(size_t width, size_t height) { return (void)w
 uint16_t* display_alloc_buffer(size_t width, size_t height) { return calloc(width * height, 2); }
 void      display_present_wait(void) {}
 void      display_present_async(const uint16_t* picture) {
-    static int64_t next;
+    static int64_t next, frame_us;
+    if (frame_us == 0) {
+        const char* slow = getenv("HOST_FRAME_MS");  // a slower badge
+        frame_us         = slow ? atoi(slow) * 1000 : 22000;
+    }
     (void)picture;
     const int64_t now = esp_timer_get_time();
     if (now < next) {
         usleep(next - now);
     }
-    next = (now < next ? next : now) + 22000;
+    next = (now < next ? next : now) + frame_us;
 }
 
 void crashlog_report(void) {}

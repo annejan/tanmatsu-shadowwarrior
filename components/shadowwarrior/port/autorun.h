@@ -20,6 +20,7 @@
 //   shot         the picture, in test-save/keys_<seconds>.raw (RGB565)
 //   leave        leave by the power button's way: the game saves its settings
 //
+// A line that comes late, after a slow one, moves the rest: the distances stay.
 // A line that starts with # is a comment. The run has saved games and a
 // swbadge.cfg of its own, in the folder test-save, and begins without any. It
 // takes the first game of the list (but see `list`). The release build has

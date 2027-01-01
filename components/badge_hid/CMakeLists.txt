@@ -13,7 +13,7 @@ idf_component_register(
 		esp_timer
 )
 
-# tpk_badge_hid of tanmatsu-port-kit 0.4.2, without its Kconfig. The game reads
+# tpk_badge_hid of tanmatsu-port-kit 0.4.3, without its Kconfig. The game reads
 # the mouse and the gamepad from badge_hid_take_state(), not from the BSP's
 # navigation events (see src/badge_hid_host.c).
 target_compile_definitions(${COMPONENT_LIB} PRIVATE BADGE_HID_NO_NAVIGATION)

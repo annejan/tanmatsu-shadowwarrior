@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // A made-up gamepad for the debug build's run by script (autorun.h): USB input
-// reports of a plain pad, which the code of the USB driver decodes
+// reports as a Stadia controller sends them, which the code of the USB driver decodes
 // (components/badge_hid). Everything after that is as with a real one.
 
 #pragma once

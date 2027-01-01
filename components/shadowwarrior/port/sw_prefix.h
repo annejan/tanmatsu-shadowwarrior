@@ -45,6 +45,8 @@ int sw_pad_cancel(void);
 // True when the gamepad moves in a menu now. `engine` is what the engine thinks,
 // for the keys and the mouse.
 int sw_pad_menu_step(int direction, int engine);
+// The game looks at the gamepad now: its next change may come.
+void sw_pad_looked(void);
 // The game's units of a stick, out of the engine's.
 int sw_pad_axis(int value, int axis, int function, int shift);
 // The left trigger: the number key of the weapon in hand, which changes how

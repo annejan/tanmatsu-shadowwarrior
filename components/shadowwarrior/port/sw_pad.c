@@ -7,8 +7,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdlib.h>
 
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "sw_input.h"
 #include "usb_pad.h"
@@ -50,6 +50,7 @@ static const int8_t engine_button[PAD_BUTTONS] = {
     [PAD_RIGHT]                        = joybutton_DpadRight,
     [PAD_STICK_UP ... PAD_STICK_RIGHT] = -1,
 };
+#define DPAD (1 << joybutton_DpadUp | 1 << joybutton_DpadDown | 1 << joybutton_DpadLeft | 1 << joybutton_DpadRight)
 
 static unsigned held;         // down, for the game
 static unsigned spent;        // of those: not for the engine until they are let go
@@ -73,49 +74,113 @@ static uint8_t key_for(int button) {
     return 0;
 }
 
-void sw_pad_poll(void) {
-    static uint8_t key[PAD_BUTTONS];
-    static int64_t since[PAD_BUTTONS];
-    unsigned       pressed;
-    const unsigned down = usb_pad_buttons(&pressed);
-    const int64_t  now  = esp_timer_get_time();
-    int            bits = 0;
-    for (int i = 0; i < PAD_BUTTONS; i++) {
-        const unsigned bit = 1u << i;
-        if ((pressed & bit) && !(held & bit)) {
-            held     |= bit;
-            since[i]  = now;
-            key[i]    = key_for(i);
-            if (key[i] != 0) {
-                spent |= bit;
-                sw_input_key(key[i], true);
-            }
-            if (i == PAD_L2 && JoystickDigitalAxes[4][1] < 0) {
-                weapon_mode = true;  // the player gave the trigger nothing else to do
-            }
-            if (i < PAD_STICK_UP) {
-                keystatus[SW_KEY_PAD] = 1;
-            }
-        } else if ((held & bit) && !(down & bit) && now - since[i] >= SHORTEST_US) {
-            held  &= ~bit;
-            spent &= ~bit;
-            if (key[i] != 0) {
-                sw_input_key(key[i], false);
-            }
+#ifndef SW_RELEASE
+// For a script: where the cursor of the menu is now.
+static void log_menu(void) {
+    extern MenuGroup*       currentmenu;  // menus.c
+    static const MenuGroup* menu;
+    static int              line;
+    const MenuGroup*        now = UsingMenus ? currentmenu : NULL;
+    if (now != NULL && now->items != NULL && (now != menu || now->cursor != line)) {
+        const char* text = now->items[now->cursor].text;
+        ESP_LOGI("sw_pad", "Menu%s, line %d: %s", now != menu ? " opened" : "", now->cursor, text ? text : "-");
+        line = now->cursor;
+    }
+    menu = now;
+}
+#endif
+
+static uint8_t  key[PAD_BUTTONS];    // the key that a held button presses, or 0
+static int64_t  since[PAD_BUTTONS];  // when it went down
+static unsigned unseen;              // changed, and the game did not look yet
+static int64_t  changed;             // the last time
+static int      menu_last = dir_None;
+
+void sw_pad_looked(void) {
+    unseen = 0;
+}
+
+static void button_change(int i, bool down) {
+    const unsigned bit = 1u << i;
+    if (down == ((held & bit) != 0)) {
+        return;
+    }
+    if (down) {
+        held    |= bit;
+        since[i] = esp_timer_get_time();
+        key[i]   = key_for(i);
+        if (key[i] != 0) {
+            spent |= bit;
         }
-        if ((held & ~spent & bit) && engine_button[i] >= 0) {
-            bits |= 1 << engine_button[i];
+        if (i == PAD_L2 && JoystickDigitalAxes[4][1] < 0) {
+            weapon_mode = true;  // the player gave the trigger nothing else to do
+        }
+        if (i < PAD_STICK_UP) {
+            keystatus[SW_KEY_PAD] = 1;
+        }
+    } else {
+        held  &= ~bit;
+        spent &= ~bit;
+    }
+    if (key[i] != 0) {
+        sw_input_key(key[i], down);
+    }
+    unseen |= bit;
+    changed = esp_timer_get_time();
+}
+
+void sw_pad_poll(void) {
+#ifndef SW_RELEASE
+    log_menu();
+#endif
+    // The game looks 40 times a second, or once in a slow picture. In a menu each
+    // change waits until the game has seen the one before: three times down and
+    // then A is just that. In play only the same button waits, and everything
+    // after Start, which opens the menu. Some screens never look.
+    int  button;
+    bool down;
+    while (usb_pad_change(&button, &down)) {
+        const int64_t  now   = esp_timer_get_time();
+        const unsigned start = 1u << PAD_START;
+        if (now - changed > 250000) {
+            unseen = 0;
+        }
+        if (unseen & (UsingMenus || (unseen & start) ? ~0u : 1u << button)) {
+            break;
+        }
+        if (!down && (held >> button & 1) && now - since[button] < SHORTEST_US) {
+            break;
+        }
+        button_change(button, down);
+        usb_pad_change_done();
+    }
+    const unsigned lost = usb_pad_lost(held);
+    for (int i = 0; i < PAD_BUTTONS; i++) {
+        if (lost >> i & 1) {
+            button_change(i, false);
         }
     }
     if (held == 0) {
         keystatus[SW_KEY_PAD] = 0;
     }
+
+    int bits = 0;
+    for (int i = 0; i < PAD_BUTTONS; i++) {
+        if ((held & ~spent) >> i & 1) {
+            // In a menu the left stick is the d-pad.
+            const int as = i < PAD_STICK_UP ? i : UsingMenus ? i - PAD_STICK_UP + PAD_UP : -1;
+            bits        |= as >= 0 && engine_button[as] >= 0 ? 1 << engine_button[as] : 0;
+        }
+    }
     joyb = bits;
+    if ((bits & DPAD) == 0) {
+        menu_last = dir_None;
+    }
 
     float axes[4];
     usb_pad_sticks(axes);
     for (int i = 0; i < 4; i++) {
-        joyaxis[i] = (int)(axes[i] * 32767);
+        joyaxis[i] = UsingMenus && i < 2 ? 0 : (int)(axes[i] * 32767);
     }
     joyaxis[4] = (held >> PAD_L2 & 1) * 32767;
     joyaxis[5] = (held >> PAD_R2 & 1) * 32767;
@@ -131,21 +196,16 @@ int sw_pad_cancel(void) {
 // A tap is one move in a menu. A direction that stays down moves again after
 // 400 ms, and then ten times a second. Without the gamepad the engine decides.
 int sw_pad_menu_step(int direction, int engine) {
-    static int     last;
     static int64_t next;
-    const int      dpad = 1 << joybutton_DpadUp | 1 << joybutton_DpadDown | 1 << joybutton_DpadLeft |
-                     1 << joybutton_DpadRight;
-    const bool     pad  = (joyb & dpad) || abs(joyaxis[0]) > 2048 || abs(joyaxis[1]) > 2048;
-    if (direction == dir_None || !pad) {
-        last = dir_None;
+    if (direction == dir_None || (joyb & DPAD) == 0) {
         return engine;
     }
     const int64_t now = esp_timer_get_time();
-    if (direction == last && now < next) {
+    if (direction == menu_last && now < next) {
         return 0;
     }
-    next = now + (direction == last ? 100000 : 400000);
-    last = direction;
+    next      = now + (direction == menu_last ? 100000 : 400000);
+    menu_last = direction;
     return 1;
 }
 
