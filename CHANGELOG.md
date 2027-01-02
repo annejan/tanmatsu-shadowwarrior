@@ -9,8 +9,8 @@
   for headphones. Before, it always started at the same volume. The volume keys
   change it while you play; the next start takes the launcher's again.
 
-Saved games, settings and keys stay as they are. Checked with a made-up gamepad by
-script, not with a real one.
+Saved games, settings and keys stay as they are. Played by hand with
+a gamepad, and checked by script with a made-up one.
 
 Versions 0.1.0 and 0.1.1 are on the
 [releases page](https://github.com/annejan/tanmatsu-shadowwarrior/releases).
